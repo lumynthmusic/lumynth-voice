@@ -1,53 +1,19 @@
 import re
 
-ARABIC_TO_PERSIAN = str.maketrans({
-    "ي": "ی",
-    "ى": "ی",
-    "ك": "ک",
-    "ۀ": "ه",
-    "ؤ": "و",
-    "إ": "ا",
-    "أ": "ا",
-    "ة": "ه",
-})
-
+ARABIC_TO_PERSIAN = str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک"})
 HALF_SPACE = "\u200c"
 
-PREFIX_PATTERNS = [
-    (r"\bمی\s+(?=[آ-ی])", f"می{HALF_SPACE}"),
-    (r"\bنمی\s+(?=[آ-ی])", f"نمی{HALF_SPACE}"),
-]
 
-SUFFIX_PATTERNS = [
-    (r"(?<=[آ-ی])\s+(ها|هایی|هایم|هایت|هایش|تر|ترین|ام|ات|اش|ای)\b", rf"{HALF_SPACE}\1"),
-]
-
-
-def clean_persian_text(
-    text: str,
-    enable_half_space: bool = True,
-    custom_dictionary: dict[str, str] | None = None,
-) -> str:
-    if not text:
-        return ""
-
-    text = text.translate(ARABIC_TO_PERSIAN)
-    text = re.sub(r"\s+", " ", text).strip()
-    if not text:
-        return ""
-
+def clean_persian_text(text, enable_half_space=True, custom_dictionary=None):
+    text = re.sub(r"\s+", " ", text.translate(ARABIC_TO_PERSIAN)).strip()
     if enable_half_space:
-        for pattern, repl in PREFIX_PATTERNS:
-            text = re.sub(pattern, repl, text)
-        for pattern, repl in SUFFIX_PATTERNS:
-            text = re.sub(pattern, repl, text)
-
-    # Fix spacing around punctuation
-    text = re.sub(r"\s+([،.!?؛:»)\]])", r"\1", text)
+        # Only high-confidence prefixes and plural forms; avoid attaching
+        # standalone words such as "تر"، "ام"، "ای" indiscriminately.
+        text = re.sub(r"\b(ن?می) +(?=[آ-ی])", r"\1" + HALF_SPACE, text)
+        text = re.sub(r"(?<=[آ-ی]) +(ها|هایی|هایم|هایت|هایش)\b", HALF_SPACE + r"\1", text)
+    text = re.sub(r"\s+([،.!?؛:»\)\]])", r"\1", text)
     text = re.sub(r"([«(\[])\s+", r"\1", text)
-
-    if custom_dictionary:
-        for wrong, right in custom_dictionary.items():
-            text = text.replace(wrong, right)
-
+    for wrong, right in sorted((custom_dictionary or {}).items(), key=lambda x: -len(x[0])):
+        if wrong:
+            text = re.sub(r"(?<!\w)" + re.escape(wrong) + r"(?!\w)", lambda _: right, text)
     return text.strip()

@@ -1,138 +1,274 @@
+"""Lumynth Voice: local-first dictation for Windows, with a CLI and microphone diagnostics."""
+import argparse
+import sys
+import queue
 import threading
+import time
+from pathlib import Path
+
 import numpy as np
-from pynput import keyboard
-from pynput.keyboard import Key
 
-try:
-    from .config import Config
-    from .recorder import AudioRecorder
-    from .transcriber import SpeechTranscriber
-    from .text_cleaner import clean_persian_text
-    from .typer import paste_text
-except ImportError:
-    from config import Config
-    from recorder import AudioRecorder
-    from transcriber import SpeechTranscriber
-    from text_cleaner import clean_persian_text
-    from typer import paste_text
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-cfg = Config()
-recorder = AudioRecorder(sample_rate=cfg.sample_rate)
-transcriber = SpeechTranscriber(
-    model_size=cfg.model_size,
-    device=cfg.device,
-    compute_type=cfg.compute_type,
-)
-
-ctrl_pressed = False
-alt_pressed = False
-hotkey_active = False
-lock = threading.Lock()
-safety_timer: threading.Timer | None = None
+from src.config import Config
+from src.recorder import AudioRecorder
+from src.session import Session
+from src.text_cleaner import clean_persian_text
+from src.transcriber import SpeechTranscriber
+from src.typer import focused_target, paste_text
 
 
-def _cancel_timer() -> None:
-    global safety_timer
-    if safety_timer is not None:
-        safety_timer.cancel()
-        safety_timer = None
+def log(msg):
+    print(f"[Lumynth Voice] {msg}", flush=True)
 
 
-def _force_stop() -> None:
-    global hotkey_active
-    with lock:
-        if hotkey_active:
-            hotkey_active = False
-            audio = recorder.stop()
-            print("[Lumynth Voice] ⏳ حداکثر زمان ضبط رسید، در حال پردازش...")
-            threading.Thread(target=process_audio, args=(audio,), daemon=True).start()
+def parser():
+    cfg = Config()
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--language", choices=["fa", "en", "tr", "auto"], default=cfg.language)
+    p.add_argument("--model", default=cfg.model_size)
+    p.add_argument("--device", choices=["cpu", "cuda"], default=cfg.device)
+    p.add_argument("--compute-type", default=None)
+    p.add_argument("--cpu-threads", type=int, default=0)
+    p.add_argument("--mic", help="Microphone index or device name")
+    p.add_argument("--channel", type=int, default=1)
+    p.add_argument("--paste-method", choices=["auto", "unicode", "clipboard"], default="auto")
+    p.add_argument("--prompt", help="Optional spelling/context hint; not a correction model")
+    p.add_argument("--beam-size", type=int, default=5, choices=range(1, 11))
+    p.add_argument("--no-clean", action="store_true")
+    p.add_argument("--show-text", action="store_true", help="Print every result (not saved by app)")
+    p.add_argument("--allow-low-confidence", action="store_true")
+    p.add_argument("--list-mics", action="store_true")
+    p.add_argument("--record-test", type=Path, metavar="WAV", help="Record five seconds locally")
+    p.add_argument("--transcribe", type=Path, metavar="AUDIO", help="Transcribe a file, no paste")
+    p.add_argument("--test-paste", action="store_true", help="Five seconds to focus a blank field")
+    return p
 
 
-def process_audio(audio: np.ndarray) -> None:
-    try:
-        if audio.size < int(cfg.sample_rate * cfg.min_duration_sec):
-            return
-        raw_text = transcriber.transcribe(audio, language=cfg.language)
-        if not raw_text:
-            print("[Lumynth Voice] صدایی تشخیص داده نشد.")
-            return
-        if cfg.normalize_persian:
-            final_text = clean_persian_text(
-                raw_text,
-                enable_half_space=cfg.enable_half_space,
-                custom_dictionary=cfg.custom_dictionary,
-            )
-        else:
-            final_text = raw_text
-        print(f"[Lumynth Voice] متن: {final_text}")
-        paste_text(
-            final_text,
-            delay_sec=cfg.paste_delay_sec,
-            restore_clipboard=cfg.restore_clipboard,
-        )
-    except Exception as exc:
-        print(f"[Lumynth Voice] خطا در پردازش: {exc}")
+def model_for(args):
+    return SpeechTranscriber(args.model, args.device,
+                             args.compute_type or ("float16" if args.device == "cuda" else "int8"),
+                             cpu_threads=args.cpu_threads)
 
 
-def _is_hotkey_char(key) -> bool:
-    # استفاده از Virtual Key Code (مثلاً 0x48 برای H) تا روی کیبورد فارسی/انگلیسی و همراه با Ctrl/Alt کار کند
-    if getattr(key, "vk", None) == ord(cfg.hotkey_char.upper()):
-        return True
+def lang(args):
+    return None if args.language == "auto" else args.language
+
+
+def key_name(key):
+    name = getattr(key, "name", None)
+    if name:
+        return name
+    vk = getattr(key, "vk", None)
+    if vk is not None and (0x41 <= vk <= 0x5A or 0x30 <= vk <= 0x39):
+        return chr(vk).lower()
     ch = getattr(key, "char", None)
-    return bool(ch and ch.lower() == cfg.hotkey_char.lower())
+    return ch.lower() if ch else str(vk)
 
 
-def on_press(key) -> None:
-    global ctrl_pressed, alt_pressed, hotkey_active, safety_timer
-    if key in (Key.ctrl_l, Key.ctrl_r, Key.ctrl):
-        ctrl_pressed = True
-    elif key in (Key.alt_l, Key.alt_r, Key.alt, Key.alt_gr):
-        alt_pressed = True
-    elif _is_hotkey_char(key) and ctrl_pressed and alt_pressed:
-        with lock:
-            if not hotkey_active:
-                hotkey_active = True
-                print("[Lumynth Voice] 🎙️ در حال ضبط... (کلید را رها کنید)")
-                recorder.start()
-                _cancel_timer()
-                safety_timer = threading.Timer(cfg.max_duration_sec, _force_stop)
-                safety_timer.daemon = True
-                safety_timer.start()
+def physical_keys_clear():
+    import platform
+    if platform.system() != "Windows":
+        return True
+    import ctypes
+    user = ctypes.WinDLL("user32")
+    return not any(user.GetAsyncKeyState(vk) & 0x8000 for vk in
+                   (0x10, 0x11, 0x12, 0x48, 0x5B, 0x5C))
 
 
-def on_release(key) -> bool | None:
-    global ctrl_pressed, alt_pressed, hotkey_active
-    if key in (Key.ctrl_l, Key.ctrl_r, Key.ctrl):
-        ctrl_pressed = False
-    elif key in (Key.alt_l, Key.alt_r, Key.alt, Key.alt_gr):
-        alt_pressed = False
+class Dictation:
+    def __init__(self, args, recorder, model):
+        self.args = args
+        self.cfg = Config()
+        self.recorder = recorder
+        self.model = model
+        self.session = Session(self.cfg.hotkey_char)
+        self.events = queue.Queue()
+        self.stop_event = threading.Event()
+        self.keys_released = threading.Event()
+        self.keys_released.set()
+        self.target = None
+        self.last_text = ""
+        self.worker = None
+        self.deadline = None
+        self.language = lang(args)
 
-    with lock:
-        if hotkey_active and (
-            _is_hotkey_char(key) or not ctrl_pressed or not alt_pressed
-        ):
-            hotkey_active = False
-            _cancel_timer()
+    def on_press(self, key):
+        self.events.put(("press", key_name(key)))
+
+    def on_release(self, key):
+        self.events.put(("release", key_name(key)))
+
+    def _start(self):
+        self.last_text = ""
+        self.target = focused_target()
+        self.recorder.start()
+        self.deadline = time.monotonic() + self.cfg.max_duration_sec
+        log(f"🎙 Recording ({self.language or 'auto'}). Release shortcut to finish.")
+
+    def _stop(self):
+        self.deadline = None
+        audio = self.recorder.stop()
+        rms, peak = self.recorder.last_levels
+        log(f"Audio: {audio.size / 16000:.2f}s | RMS {rms:.4f} | peak {peak:.4f} "
+            f"| callback warnings {self.recorder.overflows}")
+        if audio.size < int(16000 * self.cfg.min_duration_sec) or rms < 0.0008:
+            log("Too short or too quiet. Check microphone with --list-mics / --record-test.")
+            self.session.complete()
+            return
+        log("⏳ Transcribing...")
+        self.worker = threading.Thread(target=self._process,
+                                       args=(audio, self.target, self.language), daemon=True)
+        self.worker.start()
+
+    def _process(self, audio, target, language):
+        try:
+            started = time.monotonic()
+            result = self.model.transcribe(audio, language, self.args.prompt, self.args.beam_size)
+            if not result.text:
+                log("No speech recognized.")
+                return
+            text = result.text
+            if not self.args.no_clean and (language == "fa" or result.language == "fa"):
+                text = clean_persian_text(text, self.cfg.enable_half_space,
+                                          self.cfg.custom_dictionary)
+            self.last_text = text
+            log(f"Recognized ({result.language}, {time.monotonic()-started:.2f}s)")
+            if self.args.show_text:
+                log(f"Text: {text}")
+            if result.warning and not self.args.allow_low_confidence:
+                log(f"Not pasted: {result.warning} | Ctrl+Alt+J: copy last result.")
+                log(f"Review: {text}")
+                return
+            until = time.monotonic() + 6
+            while not self.stop_event.is_set() and time.monotonic() < until:
+                if self.keys_released.wait(0.05) and physical_keys_clear():
+                    time.sleep(0.08)
+                    if self.keys_released.is_set() and physical_keys_clear():
+                        break
+            else:
+                log("Shortcut still held or exiting; result retained in memory.")
+                return
+            if self.stop_event.is_set():
+                return
+            paste_text(text, self.cfg.paste_delay_sec, self.cfg.restore_clipboard,
+                       self.args.paste_method, target)
+            log("Text sent to original field (app acceptance not independently verified).")
+        except Exception as exc:
+            log(f"Dictation error: {exc}. Ctrl+Alt+J copies last recognized result, if available.")
+        finally:
+            self.events.put(("done", None))
+
+    def _command(self, name):
+        ctrl = bool(self.session.down & {"ctrl", "ctrl_l", "ctrl_r"})
+        alt = bool(self.session.down & {"alt", "alt_l", "alt_r"})
+        if not (ctrl and alt):
+            return
+        if name == "q":
+            self.stop_event.set()
+        elif self.session.state == "idle" and name in ("1", "2", "3", "4"):
+            self.language = {"1": "fa", "2": "en", "3": "tr", "4": None}[name]
+            log(f"Language: {self.language or 'auto'}")
+        elif self.session.state == "idle" and name == "j":
+            if self.last_text:
+                try:
+                    import pyperclip
+                    pyperclip.copy(self.last_text)
+                    log("Last recognized text copied (clipboard replaced on request).")
+                except Exception as exc:
+                    log(f"Copy failed: {exc}")
+
+    def run(self):
+        from pynput import keyboard
+        log("Ready: hold Ctrl+Alt+H | Ctrl+Alt+1 Persian / 2 English / 3 Turkish / 4 Auto")
+        log("Ctrl+Alt+J copy last text | Ctrl+Alt+Q quit. Focus a text field first.")
+        with keyboard.Listener(on_press=self.on_press, on_release=self.on_release) as listener:
+            try:
+                while not self.stop_event.is_set() and listener.is_alive():
+                    try:
+                        kind, name = self.events.get(timeout=0.05)
+                    except queue.Empty:
+                        kind, name = None, None
+                    try:
+                        action = None
+                        if kind == "press":
+                            fresh = name not in self.session.down
+                            action = self.session.press(name)
+                            if fresh:
+                                self._command(name)
+                        elif kind == "release":
+                            action = self.session.release(name)
+                        elif kind == "done":
+                            self.session.complete()
+                        if self.session.keys_clear:
+                            self.keys_released.set()
+                        else:
+                            self.keys_released.clear()
+                        if self.deadline and time.monotonic() >= self.deadline:
+                            action = self.session.timeout() or action
+                        if action == "start":
+                            self._start()
+                        elif action == "stop":
+                            self._stop()
+                    except Exception as exc:
+                        log(f"Recording error: {exc}")
+                        self.deadline = None
+                        self.session.complete()
+            finally:
+                self.stop_event.set()
+                if self.recorder.is_recording:
+                    self.recorder.stop()
+                listener.stop()
+                if self.worker and self.worker.is_alive():
+                    self.worker.join(timeout=2)
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    if args.test_paste:
+        log("Focus an empty Notepad text field in 5 seconds...")
+        time.sleep(5)
+        paste_text("سلام، الان در حال تست هستیم. Lumynth Voice 123",
+                   method=args.paste_method, target=focused_target())
+        log("Test sent; inspect the destination.")
+        return
+    if args.list_mics:
+        import sounddevice as sd
+        print(sd.query_devices())
+        print("Default input/output:", sd.default.device)
+        return
+    if args.transcribe:
+        from faster_whisper.audio import decode_audio
+        audio = decode_audio(str(args.transcribe), sampling_rate=16000)
+        result = model_for(args).transcribe(audio, lang(args), args.prompt, args.beam_size)
+        print(result.text)
+        if result.warning:
+            log(result.warning)
+        return
+    mic = int(args.mic) if args.mic and args.mic.isdigit() else args.mic
+    recorder = AudioRecorder(device=mic, channel=args.channel)
+    if args.record_test:
+        import wave
+        log("Recording five seconds. Speak now.")
+        recorder.start()
+        try:
+            time.sleep(5)
+        finally:
             audio = recorder.stop()
-            print("[Lumynth Voice] ⏳ در حال تبدیل به متن...")
-            threading.Thread(target=process_audio, args=(audio,), daemon=True).start()
-
-    if key == Key.esc:
-        _cancel_timer()
-        recorder.stop()
-        print("[Lumynth Voice] خروج...")
-        return False
-    return None
-
-
-def main() -> None:
-    print(
-        f"[Lumynth Voice] آماده است. برای دیکتیشن Ctrl+Alt+{cfg.hotkey_char.upper()} را نگه دارید. "
-        "برای خروج Esc بزنید."
-    )
-    with keyboard.Listener(on_press=on_press, on_release=on_release) as listener:
-        listener.join()
+        with wave.open(str(args.record_test), "wb") as f:
+            f.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            f.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+        log(f"Saved {args.record_test} | RMS/peak {recorder.last_levels}. Audio is local.")
+        return
+    Dictation(args, recorder, model_for(args)).run()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        log("Stopped.")
+    except Exception as exc:
+        log(f"Startup/runtime error: {exc}")
+        raise SystemExit(1)

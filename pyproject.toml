@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lumynth-voice"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline, privacy-first Persian & English voice dictation powered by faster-whisper."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -13,9 +13,10 @@ authors = [
 ]
 requires-python = ">=3.10"
 dependencies = [
-    "faster-whisper>=1.0.0",
+    "faster-whisper>=1.1.1,<2",
     "sounddevice>=0.4.6",
-    "numpy>=1.26.0",
+    "numpy>=1.26.0,<3",
+    "scipy>=1.11,<2",
     "pynput>=1.7.7",
     "pyperclip>=1.8.2",
 ]
