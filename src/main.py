@@ -74,39 +74,42 @@ def process_audio(audio: np.ndarray) -> None:
         print(f"[Lumynth Voice] خطا در پردازش: {exc}")
 
 
+def _is_hotkey_char(key) -> bool:
+    # استفاده از Virtual Key Code (مثلاً 0x48 برای H) تا روی کیبورد فارسی/انگلیسی و همراه با Ctrl/Alt کار کند
+    if getattr(key, "vk", None) == ord(cfg.hotkey_char.upper()):
+        return True
+    ch = getattr(key, "char", None)
+    return bool(ch and ch.lower() == cfg.hotkey_char.lower())
+
+
 def on_press(key) -> None:
     global ctrl_pressed, alt_pressed, hotkey_active, safety_timer
     if key in (Key.ctrl_l, Key.ctrl_r, Key.ctrl):
         ctrl_pressed = True
-    elif key in (Key.alt_l, Key.alt_r, Key.alt):
+    elif key in (Key.alt_l, Key.alt_r, Key.alt, Key.alt_gr):
         alt_pressed = True
-    else:
-        ch = getattr(key, "char", None)
-        if ch and ch.lower() == cfg.hotkey_char and ctrl_pressed and alt_pressed:
-            with lock:
-                if not hotkey_active:
-                    hotkey_active = True
-                    print("[Lumynth Voice] 🎙️ در حال ضبط... (کلید را رها کنید)")
-                    recorder.start()
-                    _cancel_timer()
-                    safety_timer = threading.Timer(cfg.max_duration_sec, _force_stop)
-                    safety_timer.daemon = True
-                    safety_timer.start()
+    elif _is_hotkey_char(key) and ctrl_pressed and alt_pressed:
+        with lock:
+            if not hotkey_active:
+                hotkey_active = True
+                print("[Lumynth Voice] 🎙️ در حال ضبط... (کلید را رها کنید)")
+                recorder.start()
+                _cancel_timer()
+                safety_timer = threading.Timer(cfg.max_duration_sec, _force_stop)
+                safety_timer.daemon = True
+                safety_timer.start()
 
 
 def on_release(key) -> bool | None:
     global ctrl_pressed, alt_pressed, hotkey_active
     if key in (Key.ctrl_l, Key.ctrl_r, Key.ctrl):
         ctrl_pressed = False
-    elif key in (Key.alt_l, Key.alt_r, Key.alt):
+    elif key in (Key.alt_l, Key.alt_r, Key.alt, Key.alt_gr):
         alt_pressed = False
 
-    ch = getattr(key, "char", None)
     with lock:
         if hotkey_active and (
-            (ch and ch.lower() == cfg.hotkey_char)
-            or not ctrl_pressed
-            or not alt_pressed
+            _is_hotkey_char(key) or not ctrl_pressed or not alt_pressed
         ):
             hotkey_active = False
             _cancel_timer()
