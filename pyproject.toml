@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lumynth-voice"
+version = "0.1.0"
+description = "Offline, privacy-first Persian & English voice dictation powered by faster-whisper."
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [
+    { name = "Lumynth.motion" }
+]
+requires-python = ">=3.10"
+dependencies = [
+    "faster-whisper>=1.0.0",
+    "sounddevice>=0.4.6",
+    "numpy>=1.26.0",
+    "pynput>=1.7.7",
+    "pyperclip>=1.8.2",
+]
+
+[project.urls]
+Homepage = "https://github.com/lumynthmusic/lumynth-voice"
+Repository = "https://github.com/lumynthmusic/lumynth-voice"
