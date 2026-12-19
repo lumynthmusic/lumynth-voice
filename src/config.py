@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 @dataclass
 class Config:
-    model_size: str = "large-v3-turbo"
+    model_size: str = "large-v3"
     device: str = "cpu"
     compute_type: str = "int8"
     language: str | None = "fa"

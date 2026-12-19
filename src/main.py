@@ -12,6 +12,8 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.config import Config
+from src.languages import LANGUAGES, validate_language
+from src.model_manager import prepare_model
 from src.recorder import AudioRecorder
 from src.session import Session
 from src.text_cleaner import clean_persian_text
@@ -26,7 +28,7 @@ def log(msg):
 def parser():
     cfg = Config()
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--language", choices=["fa", "en", "tr", "auto"], default=cfg.language)
+    p.add_argument("--language", choices=["auto", *LANGUAGES], default=cfg.language)
     p.add_argument("--model", default=cfg.model_size)
     p.add_argument("--device", choices=["cpu", "cuda"], default=cfg.device)
     p.add_argument("--compute-type", default=None)
@@ -42,12 +44,17 @@ def parser():
     p.add_argument("--list-mics", action="store_true")
     p.add_argument("--record-test", type=Path, metavar="WAV", help="Record five seconds locally")
     p.add_argument("--transcribe", type=Path, metavar="AUDIO", help="Transcribe a file, no paste")
+    p.add_argument("--download-model", action="store_true", help="Download selected multilingual model and exit")
+    p.add_argument("--offline", action="store_true", help="Use cached model only")
+    p.add_argument("--replace-clipboard", action="store_true", help="Explicitly allow replacing clipboard content")
+    p.add_argument("--list-languages", action="store_true")
     p.add_argument("--test-paste", action="store_true", help="Five seconds to focus a blank field")
     return p
 
 
 def model_for(args):
-    return SpeechTranscriber(args.model, args.device,
+    model_path = prepare_model(args.model, args.language, offline=args.offline)
+    return SpeechTranscriber(model_path, args.device,
                              args.compute_type or ("float16" if args.device == "cuda" else "int8"),
                              cpu_threads=args.cpu_threads)
 
@@ -134,7 +141,7 @@ class Dictation:
                 text = clean_persian_text(text, self.cfg.enable_half_space,
                                           self.cfg.custom_dictionary)
             self.last_text = text
-            log(f"Recognized ({result.language}, {time.monotonic()-started:.2f}s)")
+            log(f"Recognized ({result.language}, {time.monotonic()-started:.2f}s, avg logprob {result.confidence})")
             if self.args.show_text:
                 log(f"Text: {text}")
             if result.warning and not self.args.allow_low_confidence:
@@ -152,7 +159,7 @@ class Dictation:
                 return
             if self.stop_event.is_set():
                 return
-            paste_text(text, self.cfg.paste_delay_sec, self.cfg.restore_clipboard,
+            paste_text(text, self.cfg.paste_delay_sec, self.cfg.restore_clipboard and not self.args.replace_clipboard,
                        self.args.paste_method, target)
             log("Text sent to original field (app acceptance not independently verified).")
         except Exception as exc:
@@ -168,7 +175,9 @@ class Dictation:
         if name == "q":
             self.stop_event.set()
         elif self.session.state == "idle" and name in ("1", "2", "3", "4"):
-            self.language = {"1": "fa", "2": "en", "3": "tr", "4": None}[name]
+            selected = {"1": "fa", "2": "en", "3": "tr", "4": None}[name]
+            validate_language(self.args.model, selected)
+            self.language = selected
             log(f"Language: {self.language or 'auto'}")
         elif self.session.state == "idle" and name == "j":
             if self.last_text:
@@ -226,11 +235,18 @@ class Dictation:
 
 def main(argv=None):
     args = parser().parse_args(argv)
+    if args.list_languages:
+        for code, name in LANGUAGES.items():
+            print(f"{code}: {name}")
+        return
+    if args.download_model:
+        prepare_model(args.model, args.language, offline=args.offline)
+        return
     if args.test_paste:
         log("Focus an empty Notepad text field in 5 seconds...")
         time.sleep(5)
         paste_text("سلام، الان در حال تست هستیم. Lumynth Voice 123",
-                   method=args.paste_method, target=focused_target())
+                   method=args.paste_method, restore_clipboard=not args.replace_clipboard, target=focused_target())
         log("Test sent; inspect the destination.")
         return
     if args.list_mics:
@@ -261,6 +277,7 @@ def main(argv=None):
             f.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
         log(f"Saved {args.record_test} | RMS/peak {recorder.last_levels}. Audio is local.")
         return
+    validate_language(args.model, args.language)
     Dictation(args, recorder, model_for(args)).run()
 
 

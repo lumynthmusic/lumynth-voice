@@ -81,7 +81,7 @@ class AudioTests(unittest.TestCase):
         x = np.tile([0.003, -0.003], 8000)
         out, rms, _ = prepare_audio(x, 16000)
         self.assertAlmostEqual(rms, .003, places=5)
-        self.assertAlmostEqual(float(np.max(out)), .024, places=5)
+        self.assertAlmostEqual(float(np.max(out)), .012, places=5)
 
     def test_input_failure_resets(self):
         sd = MagicMock()
@@ -136,8 +136,41 @@ class OutputTests(unittest.TestCase):
     @patch("src.typer.windows_unicode")
     @patch("src.typer._windows", return_value=True)
     def test_direct_unicode(self, windows, send):
-        paste_text("سلام 😀", target=(1,2), target_getter=lambda:(1,2))
+        paste_text("سلام 😀", method="unicode", target=(1,2), target_getter=lambda:(1,2))
         send.assert_called_once_with("سلام 😀")
+
+    @patch("src.typer.time.sleep")
+    @patch("src.typer.windows_paste")
+    @patch("src.typer.windows_unicode")
+    @patch("src.typer.clipboard_sequence", return_value=7)
+    @patch("src.typer.windows_has_nontext_clipboard", return_value=False)
+    @patch("src.typer._windows", return_value=True)
+    def test_default_pastes_whole_payload(self, win, nontext, seq, unicode, paste, sleep):
+        clip = MagicMock()
+        state = ["original"]
+        clip.paste.side_effect = lambda: state[0]
+        clip.copy.side_effect = lambda value: state.__setitem__(0, value)
+        text = "سلام، الان در حال تست هستیم. Lumynth Voice 123"
+        with patch.dict("sys.modules", {"pyperclip": clip}):
+            paste_text(text)
+        self.assertEqual(clip.copy.call_args_list[0].args, (text,))
+        paste.assert_called_once()
+        unicode.assert_not_called()
+        self.assertEqual(state[0], "original")
+
+    @patch("src.typer.time.sleep")
+    @patch("src.typer.windows_paste")
+    @patch("src.typer.clipboard_sequence", return_value=7)
+    @patch("src.typer.windows_has_nontext_clipboard", return_value=False)
+    @patch("src.typer._windows", return_value=True)
+    def test_clipboard_changed_never_pastes(self, win, nontext, seq, paste, sleep):
+        clip = MagicMock()
+        clip.paste.side_effect = ["original", "new unrelated clipboard", "new unrelated clipboard"]
+        with patch.dict("sys.modules", {"pyperclip": clip}):
+            with self.assertRaisesRegex(RuntimeError, "Clipboard changed"):
+                paste_text("سلام")
+        paste.assert_not_called()
+        self.assertEqual(clip.copy.call_count, 1)
 
     @patch("src.main.paste_text")
     @patch("src.main.physical_keys_clear", return_value=True)
@@ -157,6 +190,61 @@ class OutputTests(unittest.TestCase):
         d._process(np.ones(16000), (1,2), "fa")
         paste.assert_not_called()
         self.assertEqual(d.last_text, "bad Latin sentence")
+
+
+class LanguageTests(unittest.TestCase):
+    def test_catalog(self):
+        from src.languages import LANGUAGES, validate_language
+        self.assertEqual(len(LANGUAGES), 100)
+        for code in ("fa", "tr", "ar", "ja", "de", "yue"):
+            self.assertEqual(parser().parse_args(["--language", code]).language, code)
+        with self.assertRaises(ValueError):
+            validate_language("small", "yue")
+        validate_language("large-v3", "yue")
+        with self.assertRaises(ValueError):
+            validate_language("small.en", "fa")
+
+
+class ModelManagerTests(unittest.TestCase):
+    def test_cache_reuse_all_languages(self):
+        import tempfile
+        from pathlib import Path
+        from src.model_manager import prepare_model
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("model.bin", "config.json", "tokenizer.json"):
+                (Path(folder) / name).touch()
+            utils = MagicMock()
+            utils.download_model.return_value = folder
+            hub = MagicMock()
+            hub.LocalEntryNotFoundError = type("LocalEntryNotFoundError", (Exception,), {})
+            with patch.dict("sys.modules", {"faster_whisper.utils": utils, "huggingface_hub.utils": hub}):
+                self.assertEqual(prepare_model("large-v3", "fa"), folder)
+                self.assertEqual(prepare_model("large-v3", "ja"), folder)
+            self.assertEqual(utils.download_model.call_count, 2)
+            self.assertTrue(all(c.kwargs["local_files_only"] for c in utils.download_model.call_args_list))
+
+    def test_missing_cache_offline_and_download(self):
+        import tempfile
+        from pathlib import Path
+        from src.model_manager import prepare_model
+        with tempfile.TemporaryDirectory() as folder:
+            utils = MagicMock()
+            hub = MagicMock()
+            missing = type("LocalEntryNotFoundError", (Exception,), {})
+            hub.LocalEntryNotFoundError = missing
+            def download(model, local_files_only):
+                if local_files_only:
+                    raise missing()
+                for name in ("model.bin", "config.json", "tokenizer.json"):
+                    (Path(folder) / name).touch()
+                return folder
+            utils.download_model.side_effect = download
+            with patch.dict("sys.modules", {"faster_whisper.utils": utils, "huggingface_hub.utils": hub}):
+                with self.assertRaisesRegex(RuntimeError, "not fully cached"):
+                    prepare_model("large-v3", "fa", offline=True)
+                self.assertEqual(prepare_model("large-v3", "fa"), folder)
+            self.assertEqual([c.kwargs["local_files_only"] for c in utils.download_model.call_args_list],
+                             [True, True, False])
 
 
 if __name__ == "__main__":

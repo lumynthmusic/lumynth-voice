@@ -18,7 +18,7 @@ def prepare_audio(audio, rate, target=16000):
     rms = float(np.sqrt(np.mean(data ** 2)))
     # Boost a quiet recording conservatively; never normalize near silence.
     if rms >= 0.0008 and peak > 0:
-        data *= min(8.0, 0.85 / peak)
+        data *= min(4.0, 0.85 / peak, max(1.0, 0.05 / rms))
     return np.clip(data, -1, 1), rms, peak
 
 

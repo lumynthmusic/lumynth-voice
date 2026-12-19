@@ -1,4 +1,4 @@
-"""Windows Unicode SendInput does not touch the clipboard; other modes are explicit."""
+"""Clipboard paste is the default; Unicode keystrokes are experimental."""
 import ctypes
 import platform
 import time
@@ -35,7 +35,7 @@ def utf16_units(text):
     return [int.from_bytes(data[i:i+2], "little") for i in range(0, len(data), 2)]
 
 
-def windows_unicode(text):
+def _send_windows(keys):
     from ctypes import wintypes as w
     ptr = ctypes.c_size_t
 
@@ -60,18 +60,31 @@ def windows_unicode(text):
     user.SendInput.argtypes = [w.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
     user.SendInput.restype = w.UINT
     events = []
-    for unit in utf16_units(text):
-        for flags in (4, 6):
-            event = INPUT()
-            event.type = 1
-            event.data.ki = KEYBDINPUT(0, unit, flags, 0, 0)
-            events.append(event)
+    for vk, scan, flags in keys:
+        event = INPUT()
+        event.type = 1
+        event.data.ki = KEYBDINPUT(vk, scan, flags, 0, 0)
+        events.append(event)
     if events:
         buffer = (INPUT * len(events))(*events)
         count = user.SendInput(len(events), buffer, ctypes.sizeof(INPUT))
         if count != len(events):
             raise RuntimeError(f"Windows accepted {count}/{len(events)} input events. "
                                "Target may be elevated or blocked; partial text is possible.")
+
+
+def windows_unicode(text):
+    # Some targets collapse VK_PACKET events when delivered rapidly.
+    # Experimental only; no automatic fallback to avoid duplicate text.
+    for unit in utf16_units(text):
+        _send_windows([(0, unit, 4), (0, unit, 6)])
+        time.sleep(0.008)
+
+
+def windows_paste():
+    # Virtual-key Ctrl+V, independent of the active Persian keyboard layout.
+    _send_windows([(0x11, 0, 0), (0x56, 0, 0),
+                   (0x56, 0, 2), (0x11, 0, 2)])
 
 
 def clipboard_sequence():
@@ -101,32 +114,48 @@ def paste_text(text, delay_sec=0.08, restore_clipboard=True, method="auto",
     if target is not None and target_getter() != target:
         raise RuntimeError("Focus changed; no text sent. Re-focus the original field.")
     if method == "auto":
-        method = "unicode" if _windows() else "clipboard"
+        method = "clipboard"
     if method == "unicode":
         if not _windows():
             raise RuntimeError("Unicode injection is Windows-only.")
         windows_unicode(text)
         return
     import pyperclip
-    from pynput.keyboard import Controller, Key
     if restore_clipboard and _windows() and windows_has_nontext_clipboard():
-        raise RuntimeError("Clipboard contains non-text data. Use Unicode mode to preserve it.")
+        raise RuntimeError("Clipboard contains non-text data. Copy plain text first or explicitly choose --replace-clipboard.")
+    old_sequence = clipboard_sequence()
     previous = pyperclip.paste() if restore_clipboard else None
+    if restore_clipboard and _windows() and windows_has_nontext_clipboard():
+        raise RuntimeError("Clipboard changed to non-text data; retry.")
+    if old_sequence is not None and clipboard_sequence() != old_sequence:
+        raise RuntimeError("Clipboard changed; retry.")
     pyperclip.copy(text)
     sequence = clipboard_sequence()
     try:
         time.sleep(delay_sec)
         if target is not None and target_getter() != target:
             raise RuntimeError("Focus changed before paste.")
-        kb = Controller()
-        mod = Key.cmd if platform.system() == "Darwin" else Key.ctrl
-        with kb.pressed(mod):
-            kb.press("v")
-            kb.release("v")
-        time.sleep(0.8)
+        if pyperclip.paste() != text or (
+            sequence is not None and clipboard_sequence() != sequence
+        ):
+            raise RuntimeError("Clipboard changed before paste; no text sent.")
+        if _windows():
+            windows_paste()
+        else:
+            from pynput.keyboard import Controller, Key
+            kb = Controller()
+            mod = Key.cmd if platform.system() == "Darwin" else Key.ctrl
+            with kb.pressed(mod):
+                kb.press("v")
+                kb.release("v")
+        # Some targets read clipboard asynchronously.
+        time.sleep(1.5)
     finally:
         # Do not overwrite a clipboard modified by the user/another application.
         if previous is not None and pyperclip.paste() == text and (
             sequence is None or clipboard_sequence() == sequence
         ):
-            pyperclip.copy(previous)
+            try:
+                pyperclip.copy(previous)
+            except Exception as exc:
+                print(f"[Lumynth Voice] Clipboard restoration failed: {exc}", flush=True)

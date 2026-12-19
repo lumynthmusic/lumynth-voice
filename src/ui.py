@@ -6,18 +6,19 @@ import queue
 import tkinter as tk
 from tkinter import ttk
 from pathlib import Path
+from src.languages import LANGUAGES, MODELS, language_choices
 
 
 class ControlPanel:
     def __init__(self, root):
         self.root = root
         root.title("Lumynth Voice — Control")
-        root.geometry("650x525")
+        root.geometry("760x585")
         root.minsize(530, 420)
         self.proc = None
         self.events = queue.Queue()
         self.vars = {name: tk.StringVar(value=value) for name, value in (
-            ("Language", "fa"), ("Model", "large-v3-turbo"), ("Device", "cpu"),
+            ("Language", "fa — " + LANGUAGES["fa"]), ("Model", "large-v3"), ("Device", "cpu"),
             ("Input method", "auto"), ("Microphone", ""), ("Channel", "1"))}
         panel = ttk.Frame(root, padding=20)
         panel.pack(fill="both", expand=True)
@@ -25,8 +26,8 @@ class ControlPanel:
         ttk.Label(panel, text="Local dictation • Ctrl+Alt+H to speak", font=("Segoe UI", 11)).pack(anchor="w", pady=(0, 14))
         settings = ttk.Frame(panel)
         settings.pack(fill="x")
-        choices = {"Language": ("fa","en","tr","auto"),
-                   "Model": ("large-v3-turbo","large-v3","medium","small"),
+        choices = {"Language": language_choices(),
+                   "Model": MODELS,
                    "Device": ("cpu","cuda"), "Input method": ("auto","unicode","clipboard")}
         for i, (name, var) in enumerate(self.vars.items()):
             ttk.Label(settings, text=name).grid(row=i, column=0, sticky="w", pady=4)
@@ -41,6 +42,8 @@ class ControlPanel:
         self.stop_button.pack(side="left", padx=5)
         ttk.Button(buttons, text="List microphones", command=lambda:self.launch(["--list-mics"])).pack(side="left", padx=5)
         ttk.Button(buttons, text="Test typing", command=lambda:self.launch(["--test-paste","--paste-method",self.vars["Input method"].get()])).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Download model", command=self.download).pack(side="left", padx=5)
+        ttk.Label(panel, text="One multilingual model covers all supported languages. Choose another model to download it.").pack(anchor="w")
         self.status = tk.StringVar(value="Stopped")
         ttk.Label(panel, textvariable=self.status).pack(anchor="w")
         self.output = tk.Text(panel, height=9, wrap="word", font=("Consolas",10), state="disabled")
@@ -48,9 +51,15 @@ class ControlPanel:
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(75, self.poll)
 
+    def download(self):
+        self.launch(["--download-model", "--language", self.language_code(), "--model", self.vars["Model"].get()])
+
+    def language_code(self):
+        return self.vars["Language"].get().split(" — ", 1)[0]
+
     def start(self):
         v = self.vars
-        args = ["--language",v["Language"].get(),"--model",v["Model"].get(),
+        args = ["--language",self.language_code(),"--model",v["Model"].get(),
                 "--device",v["Device"].get(),"--paste-method",v["Input method"].get(),
                 "--channel",v["Channel"].get()]
         if v["Microphone"].get().strip():
