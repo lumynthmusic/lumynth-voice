@@ -1,4 +1,4 @@
-# Lumynth Voice 0.4 — Native Windows Edition
+# Lumynth Voice 0.4.1 — Native Windows Edition
 
 A separate Lumynth control panel backed by the **actual native Rust Hex engine**.
 Hex remains a credited third-party component, unmodified and pinned to official
@@ -82,7 +82,7 @@ recorder, recognizer and paste adapter are not invoked by native mode.
 ## Provenance and validation
 
 Engine: [Hex v3.9.1](https://github.com/anomalyco/hex/releases/tag/v3.9.1).
-The original MIT license is in native/LICENSE-HEX.txt, copied beside the native
+Routine setup and panel labels use Lumynth branding. The unmodified upstream file names are retained internally because the upstream console bridge finds the EXE by its original name. The About dialog and this README identify the component. The original MIT license is in native/LICENSE-HEX.txt, copied beside the native
 engine at install. Hashes are from the official release asset metadata.
 The control panel is Lumynth's own implementation and does not imply affiliation
 with Hex or the upstream authors. Native executable files are not committed to

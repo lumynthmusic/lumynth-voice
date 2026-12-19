@@ -19,6 +19,19 @@ from src.languages import LANGUAGES
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = json.loads((ROOT / "native" / "engine.json").read_text(encoding="utf-8"))
 DEFAULT_MODEL = "whisper_large_v3_turbo"
+DISPLAY_NAMES = {"hex.exe": "Lumynth Voice — native engine",
+                 "hex.com": "Lumynth Voice — command bridge"}
+
+
+def display_engine_message(line):
+    """Brand known operational messages only; never rewrite recognized speech."""
+    if line.startswith("Hex is ready on "):
+        return line.replace("Hex is ready on ", "Lumynth Voice is ready on ", 1)
+    if line.startswith("hex: "):
+        return "Voice engine: " + line[len("hex: "):]
+    if line.startswith("Hex is already running"):
+        return line.replace("Hex is already running", "Voice engine is already running", 1)
+    return line
 QWEN = frozenset("zh en yue ar de fr es pt id it ko ru th vi ja tr hi ms nl sv da fi pl cs tl fa el ro hu mk".split())
 PARAKEET = frozenset("bg hr cs da nl en et fi fr de el hu it lv lt mt pl pt ro ru sk sl es sv uk".split())
 MODELS = {
@@ -62,14 +75,15 @@ def verified(path, entry):
 
 def download_asset(path, entry, progress=print):
     """Download only release URLs from the pinned manifest; never execute incomplete bytes."""
+    label = DISPLAY_NAMES.get(path.name, "Native component")
     if verified(path, entry):
-        progress(f"Verified cache: {path.name}")
+        progress(f"Verified cache: {label}")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, scratch = tempfile.mkstemp(prefix=path.name + ".", suffix=".partial", dir=path.parent)
     partial = Path(scratch)
     try:
-        request = urllib.request.Request(entry["url"], headers={"User-Agent": "Lumynth-Voice/0.4"})
+        request = urllib.request.Request(entry["url"], headers={"User-Agent": "Lumynth-Voice/0.4.1"})
         digest = hashlib.sha256()
         total = 0
         last_percent = -1
@@ -85,12 +99,12 @@ def download_asset(path, entry, progress=print):
                 out.write(chunk)
                 percent = total * 100 // entry["bytes"]
                 if percent // 10 != last_percent // 10:
-                    progress(f"Downloading {path.name}: {percent}%")
+                    progress(f"Downloading {label}: {percent}%")
                     last_percent = percent
         if total != entry["bytes"] or digest.hexdigest() != entry["sha256"]:
             raise RuntimeError("Engine integrity check failed; no executable installed.")
         os.replace(partial, path)
-        progress(f"Verified: {path.name}")
+        progress(f"Verified: {label}")
     finally:
         partial.unlink(missing_ok=True)
 
@@ -138,9 +152,22 @@ class NativeEngine:
 
     def command(self, args, capture=False):
         self.verify_engine()
-        return subprocess.run([str(self.console), *args], env=self.environment(),
-                              cwd=self.bin, check=True, text=True, encoding="utf-8",
-                              errors="replace", capture_output=capture)
+        if capture:
+            # Raw output matters for status parsing, device names and transcripts.
+            return subprocess.run([str(self.console), *args], env=self.environment(),
+                                  cwd=self.bin, check=True, text=True, encoding="utf-8",
+                                  errors="replace", capture_output=True)
+        # The command bridge remains unmodified; suppress no diagnostics.
+        with subprocess.Popen([str(self.console), *args], env=self.environment(),
+                              cwd=self.bin, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                              errors="replace") as proc:
+            for line in proc.stdout:
+                print(display_engine_message(line), end="", flush=True)
+            code = proc.wait()
+        if code:
+            raise RuntimeError(f"Native voice engine command failed (exit {code}). See the diagnostic above.")
+        return subprocess.CompletedProcess(args, code)
 
     def settings(self, device="auto", hotkey="ctrl+alt+h", microphone=None):
         if device not in ("auto", "cpu", "gpu"):
@@ -229,7 +256,7 @@ def main():
         proc = engine.listen(args.model, args.language, args.mic, args.device)
         try:
             for line in proc.stdout:
-                print(line, end="", flush=True)
+                print(display_engine_message(line), end="", flush=True)
             raise SystemExit(proc.wait())
         except KeyboardInterrupt:
             proc.send_signal(signal.CTRL_BREAK_EVENT)
@@ -239,6 +266,11 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as error:
+    except subprocess.CalledProcessError as error:
+        print(f"Lumynth Voice: voice engine command failed (exit {error.returncode}).", flush=True)
+        if error.stderr:
+            print(error.stderr, flush=True)
+        raise SystemExit(1)
+    except (RuntimeError, ValueError, OSError) as error:
         print(f"Lumynth Voice: {error}", flush=True)
         raise SystemExit(1)

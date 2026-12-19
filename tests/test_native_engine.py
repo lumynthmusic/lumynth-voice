@@ -8,10 +8,27 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 from src.native_engine import (NativeEngine, architecture, check_selection, engine_language,
-                               download_asset, DEFAULT_MODEL, MANIFEST)
+                               download_asset, DEFAULT_MODEL, MANIFEST, display_engine_message)
 
 
 class NativeTests(unittest.TestCase):
+    def test_branding_only_system_messages(self):
+        self.assertEqual(display_engine_message("Hex is ready on USB microphone."),
+                         "Lumynth Voice is ready on USB microphone.")
+        # Do not rewrite text a user might dictate, such as a product name.
+        self.assertEqual(display_engine_message("I use Hex and Lumynth."), "I use Hex and Lumynth.")
+
+    def test_download_labels(self):
+        with tempfile.TemporaryDirectory() as root:
+            data=b"MZ"
+            path=Path(root)/"hex.exe"
+            entry={"url":"https://example.test/engine","bytes":len(data),"sha256":hashlib.sha256(data).hexdigest()}
+            progress=[]
+            with patch("src.native_engine.urllib.request.urlopen",return_value=contextlib.closing(io.BytesIO(data))):
+                download_asset(path,entry,progress.append)
+            self.assertTrue(any("Lumynth Voice" in item for item in progress))
+            self.assertFalse(any("hex.exe" in item for item in progress))
+            
     def test_architecture(self):
         self.assertEqual(architecture("AMD64"),"x64")
         self.assertEqual(architecture("ARM64"),"arm64")

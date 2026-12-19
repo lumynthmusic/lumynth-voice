@@ -3,13 +3,14 @@ import json
 import os
 import queue
 import signal
+import subprocess
 import threading
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 from pathlib import Path
 
 from src.languages import LANGUAGES
-from src.native_engine import NativeEngine, MODELS, DEFAULT_MODEL, MANIFEST
+from src.native_engine import NativeEngine, MODELS, DEFAULT_MODEL, display_engine_message
 
 
 class Panel:
@@ -51,7 +52,7 @@ class Panel:
         box.pack(fill="both", expand=True)
         tk.Label(box, text="LUMYNTH  /  VOICE", bg="#11131a", fg="#c6baff",
                  font=("Segoe UI", 22, "bold")).pack(anchor="w")
-        tk.Label(box, text=f"Native local dictation  •  Hex engine {MANIFEST['version']}",
+        tk.Label(box, text="Native local dictation  •  Private & offline",
                  bg="#11131a", fg="#a4a9bd", font=("Segoe UI", 10)).pack(anchor="w", pady=(2,18))
         form = ttk.Frame(box, style="Panel.TFrame")
         form.pack(fill="x")
@@ -96,8 +97,12 @@ class Panel:
         self.output = tk.Text(box,height=8,wrap="word",bg="#1c1e2a",fg="#dfe2f0",relief="flat",
                               font=("Consolas",10),padx=10,pady=10,state="disabled")
         self.output.pack(fill="both",expand=True)
+        ttk.Button(box, text="About / third-party notices", command=self.about).pack(anchor="e", pady=(6,0))
         root.protocol("WM_DELETE_WINDOW",self.close)
         root.after(100,self.poll)
+
+    def about(self):
+        messagebox.showinfo("About Lumynth Voice", "Lumynth Voice 0.4.1\nIndependent Lumynth control panel.\nNative backend: Hex v3.9.1, MIT, copyright Christopher Langton.\nLicense: native/LICENSE-HEX.txt\nSource: github.com/anomalyco/hex")
 
     def update_languages(self, _=None):
         codes = MODELS[self.model.get()][1]
@@ -136,6 +141,11 @@ class Panel:
         self.stop_button.configure(state="disabled")
         self.force_button.configure(state="disabled")
 
+    def error_text(self, error):
+        if isinstance(error, subprocess.CalledProcessError):
+            return f"Voice engine command failed (exit {error.returncode}).\n{error.stderr or ''}"
+        return str(error)
+
     def action(self, label, fn):
         if self.busy:
             return
@@ -146,7 +156,7 @@ class Panel:
                 result = fn()
                 self.events.put(("completed",str(result or "Done.")))
             except Exception as exc:
-                self.events.put(("error",str(exc)))
+                self.events.put(("error",self.error_text(exc)))
         threading.Thread(target=run,daemon=True).start()
 
     def download(self):
@@ -183,10 +193,10 @@ class Panel:
                 proc=self.engine.listen(**o)
                 self.events.put(("process",proc))
                 for line in proc.stdout:
-                    self.events.put(("line",line.rstrip()))
+                    self.events.put(("line",display_engine_message(line.rstrip())))
                 self.events.put(("exit",proc.wait()))
             except Exception as e:
-                self.events.put(("error",str(e)))
+                self.events.put(("error",self.error_text(e)))
         threading.Thread(target=run,daemon=True).start()
 
     def stop(self):
