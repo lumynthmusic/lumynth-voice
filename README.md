@@ -1,96 +1,96 @@
-# Lumynth Voice 0.3 — Windows-first local dictation
+# Lumynth Voice 0.4 — Native Windows Edition
 
-An independent, offline-first multilingual dictation utility with Persian selected by default.
-After the model's initial download, audio is processed locally. No account, API,
-network transcription or automatic history storage. Windows is the primary target;
-macOS/Linux clipboard mode is experimental and global hotkeys need OS permissions.
+A separate Lumynth control panel backed by the **actual native Rust Hex engine**.
+Hex remains a credited third-party component, unmodified and pinned to official
+v3.9.1 binaries. No Hex UI, logo, installer or update service is used by the
+Lumynth panel. Python is only the lightweight control/download layer, not the
+microphone or recognition engine. The legacy Python implementation remains
+available separately.
 
-## Install or update (PowerShell, Python 3.10–3.12 recommended)
+## Install on Windows x64 / ARM64
 
-For a downloaded ZIP, extract the **new** archive into a new folder. On Windows, double-click **INSTALL.cmd** to create an isolated environment, install dependencies, and download the Persian-ready multilingual large-v3 model before opening the panel. Next time use **START.cmd**. The first download is several GB; subsequent runs reuse the Hugging Face cache. For a Git clone:
+1. Close all previous Lumynth Voice processes.
+2. Extract the new ZIP. Python 3.10+ with Tk (standard CPython Windows installer)
+   is required for the panel. No pip installs are needed for native mode.
+3. Double-click **INSTALL.cmd**. It downloads the official native EXE and its
+   console companion, verifies each exact size and SHA-256, and asks the native
+   engine to install Whisper large-v3-turbo with Persian selected.
+4. The panel opens after successful setup. Choose microphone and Start dictation.
+   Wait for the engine's actual "is ready on" message. Focus Notepad and hold
+   Ctrl+Alt+H (or the shortcut selected in the panel). Release after speech.
+5. Later, open **START.cmd**. Use Stop before changing settings. The default
+   compute setting is Auto, using the native engine's CPU/GPU selection.
+   If GPU initialization fails, select CPU and retry.
+
+The engine package is about 136 MB on x64 (107 MB ARM64); the default
+multilingual GGUF model is about 886 MB, plus speech detector and dependencies
+downloaded by Hex itself. The model is downloaded once, with native verification;
+its cache is reused. Accuracy is not guaranteed to be the same across languages.
+
+## Models
+
+- Whisper large-v3-turbo: Persian-first, supports the 100 Whisper language codes.
+- Qwen3-ASR 0.6B and 1.7B: additional multilingual candidates including Persian.
+- Parakeet Unified English: English-specific streaming candidate.
+- Parakeet v3: supported European languages.
+  
+The language menu follows the selected model's supported language list. Download
+only the model you choose; languages sharing a model do not download it again.
+For Persian compare Whisper and Qwen using the same recorded WAV file. The native
+models use GGUF, not legacy faster-whisper CTranslate2 files.
+
+## Native integration
+
+The interface invokes the pinned engine's documented Windows CLI:
+- `model install <id> --language <code>`
+- `model status <id> --language <code>`
+- `settings apply <file>`
+- `listen --model <id> --language <code> [--device <name>]`
+- `devices`
+- `model transcribe <wav> --model <id> --language <code>`
+
+Recording, WASAPI resampling/capture, native shortcut lifecycle, model inference,
+clipboard format preservation and guarded paste are handled by Hex itself.
+Lumynth uses a separate per-user data directory under
+`%LOCALAPPDATA%\Lumynth Voice\native-data` via the upstream support-directory
+override. Upstream updates are explicitly disabled. This headless listener
+does not use the original Hex settings UI. The panel stores preferences separately.
+History is configured off; upstream may still retain local diagnostic metadata/logs.
+No online rewrite or assistant feature is configured. Models require internet
+for first download. No new files are written to an existing Hex support directory.
+
+## Diagnostics
+
 ```powershell
-git pull --ff-only
-python -m pip install -r requirements.txt
-python src/main.py --language fa --download-model
-python src/main.py --language fa --show-text
+python -m src.native_engine status --language fa
+python -m src.native_engine devices
+python -m src.native_engine transcribe --wav mic-test.wav --language fa
+python -m src.native_engine download --model qwen3_asr17_b --language fa
+python -m src.native_engine transcribe --wav mic-test.wav --model qwen3_asr17_b --language fa
 ```
-The first model download can take time. CPU/int8 is the default; NVIDIA GPU is
-optional with compatible CUDA/cuDNN (not installed automatically).
-Focus an editable field and hold Ctrl+Alt+H; release all keys and wait for one
-result. While processing, a second recording is intentionally not accepted.
 
-| Shortcut | Function |
-|---|---|
-| Ctrl+Alt+H | Hold to dictate; release to process |
-| Ctrl+Alt+1 / 2 / 3 / 4 | Persian / English / Turkish / Auto (when idle) |
-| Ctrl+Alt+J | Copy last recognized text on demand, replacing clipboard |
-| Ctrl+Alt+Q | Quit (plain Escape is no longer intercepted) |
+The control panel offers equivalent model status, device listing and WAV testing.
+The engine's paste success signal means it sent the shortcut, not that the target
+necessarily accepted it. Test Notepad, a browser, Word and your editor. If the
+listener does not stop gracefully, the panel offers a confirmed Force stop.
 
-The language selector includes 100 Whisper language codes (Cantonese requires large-v3 or large-v3-turbo). One download covers the supported languages; there is no separate Persian/English pack. The Download model button downloads the selected model profile if necessary. Use --list-languages to list codes and --offline to require an existing cached model. Accuracy varies by language and model.
+## Legacy (explicit fallback, not default)
 
-Optional native control panel: `python -m src.ui` (Python with Tk installed).
-The UI controls a separate engine process. Start/stop and diagnostics are
-available; it is not a tray overlay or a Windows installer.
+Run INSTALL-LEGACY.cmd and START-LEGACY.cmd. See README-LEGACY.md. The Python
+recorder, recognizer and paste adapter are not invoked by native mode.
 
-## Diagnose without guessing
+## Provenance and validation
 
-1. Close other running copies. Open Notepad (normal, non-elevated).
-2. Run `python src/main.py --test-paste` and focus an empty Notepad field within
-   five seconds. Expected: **سلام، الان در حال تست هستیم. Lumynth Voice 123**
-   This test bypasses the recognizer and microphone. The default uses one clipboard paste, not individual Unicode keystrokes. For a self-checking test in a dedicated local text field, run `python -m src.check_paste` and click Run exact test.
-3. Run `python src/main.py --list-mics` and identify the actual input device.
-4. Run `python src/main.py --mic 1 --record-test mic-test.wav` (replace 1 with
-   the real index). Speak for five seconds. Listen to WAV in a player. A quiet,
-   distorted, clipped or wrong recording needs input correction. WAV is saved
-   locally only by this explicit command; delete when no longer needed.
-5. Run `python src/main.py --language fa --transcribe mic-test.wav`.
-   Compare to the exact spoken words. For an accuracy comparison, repeat with
-   `--model large-v3-turbo` or `--model medium` (additional download if not cached).
-6. Run `python src/main.py --mic 1 --language fa --show-text`, focus Notepad,
-   hold Ctrl+Alt+H, speak, release and wait. Repeat in a browser/ChatGPT/Word/
-   editor. This checks real focus, input and hotkey integration.
-7. If the text is incorrectly recognized, the default is now `large-v3` for accuracy potential; compare
-   with `--model large-v3-turbo` or `--model medium` for CPU speed. Avoid auto language for short Persian
-   phrases. No fixed model can promise perfect accuracy.
+Engine: [Hex v3.9.1](https://github.com/anomalyco/hex/releases/tag/v3.9.1).
+The original MIT license is in native/LICENSE-HEX.txt, copied beside the native
+engine at install. Hashes are from the official release asset metadata.
+The control panel is Lumynth's own implementation and does not imply affiliation
+with Hex or the upstream authors. Native executable files are not committed to
+this repository; the installer fetches them from the original release. Model
+licenses apply separately.
 
-## Output and privacy
-
-Windows default uses a single clipboard paste (native virtual-key Ctrl+V),
-not a batch of Unicode keystrokes. This avoids the repeated-final-character
-failure reported in 0.2. The clipboard is restored after 1.5 seconds if
-unchanged and plain text. If it contains images/rich formatting, copy plain
-text first or explicitly opt in to replacing it with `--replace-clipboard`.
-The experimental `--paste-method unicode` is available but not recommended.
-Some apps, elevated windows and protected fields can reject synthetic input.
-Do not run elevated just to bypass protection. On macOS/Linux clipboard
-restoration remains text-only and best-effort. Focus changes on Windows prevent
-most accidental insertion into another window, but same-app field changes
-may not be detectable. Use Ctrl+Alt+J to retrieve the last result if needed.
-The app cannot independently verify whether the target accepted the text.
-Low-confidence/Latin-only long phrases in Persian mode are held for review;
-this heuristic can flag legitimate English phrases. Use English mode for
-English; `--allow-low-confidence` bypasses the heuristic explicitly.
-No auto-paste is attempted for silence or very short recordings.
-
-## Local quality tools
-
-`python -m unittest discover -s tests -v` — unit tests for hotkey state,
-resampling, normalization, transcription arguments and mocked insertion.
-Tests do not validate live Windows audio or real inference accuracy.
-
-Configuration dictionary: edit `src/config.py`. Optional contextual spelling
-hint: `--prompt "Lumynth, GitHub, After Effects"` (can bias recognition).
-`--no-clean` disables Persian normalization. `--show-text` prints results;
-rejected text is printed for review, never saved by the engine.
-
-## Roadmap and acceptance gates
-
-0.3 is a reliability foundation, not feature parity with Hex.
-Before adding streaming, tray UI, local opt-in history, per-app presets,
-meeting transcription or CLI integrations, validate at least 30 real Persian
-utterances across short/long speech, mixed English terms and different
-microphones; record exact reference, actual output and timing. Measure word
-error rate and median/p95 release-to-output latency; test focus and output in
-at least four real Windows apps. An interactive exact-match test is provided. No real microphone inference or Windows input test was performed in the Linux development environment.
-
-License: MIT. Independent implementation from Lumynth.motion.
+Development tests validate download integrity, platform selection, command
+construction, data isolation and previous Python behavior. They use mocks, not
+a live Windows machine. Actual native runtime, mic accuracy, latency, paste,
+GPU, full setup and shutdown require testing on Windows; this is not yet a
+verified production release. No signed standalone Lumynth installer is provided.

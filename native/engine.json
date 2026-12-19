@@ -1,0 +1,30 @@
+{
+  "version": "v3.9.1",
+  "release": "https://github.com/anomalyco/hex/releases/tag/v3.9.1",
+  "assets": {
+    "x64": {
+      "hex.exe": {
+        "url": "https://github.com/anomalyco/hex/releases/download/v3.9.1/hex-3.9.1-windows-x64.exe",
+        "sha256": "846e22792cda7a24328d1e1812030f818f871e695b0f9fac3b6c66f8ed85d1e7",
+        "bytes": 136034232
+      },
+      "hex.com": {
+        "url": "https://github.com/anomalyco/hex/releases/download/v3.9.1/hex-3.9.1-windows-x64.com",
+        "sha256": "95aba60a3acaedb0f4a2f64a52c854c828ea87e5f99b22ca2061b4fb9089f3d9",
+        "bytes": 358328
+      }
+    },
+    "arm64": {
+      "hex.exe": {
+        "url": "https://github.com/anomalyco/hex/releases/download/v3.9.1/hex-3.9.1-windows-arm64.exe",
+        "sha256": "bcd3c809bb4dfc0bad86998b7408ac88396d41c9ddba682c8e2f373051e26fda",
+        "bytes": 107231160
+      },
+      "hex.com": {
+        "url": "https://github.com/anomalyco/hex/releases/download/v3.9.1/hex-3.9.1-windows-arm64.com",
+        "sha256": "35f54b0f920a9fec3eb086a6afa102bb4df3933dd13d4601a925020f651da7c9",
+        "bytes": 343992
+      }
+    }
+  }
+}

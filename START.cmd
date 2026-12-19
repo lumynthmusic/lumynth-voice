@@ -1,8 +1,4 @@
 @echo off
 cd /d "%~dp0"
-if not exist ".venv\Scripts\python.exe" (
-  echo Run INSTALL.cmd first.
-  pause
-  exit /b 1
-)
-".venv\Scripts\python.exe" -m src.ui
+python -m src.native_ui
+if errorlevel 1 pause
